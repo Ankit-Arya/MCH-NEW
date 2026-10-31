@@ -1,0 +1,26 @@
+MCH-NEW LOCAL PATCH FILE MANIFEST
+GitHub master baseline: 30 October 2026
+
+Status  Repository-relative path
+NEW      PATCH_NOTES_MCH_SECURITY_MONITOR.md
+MODIFIED backend/alembic/env.py
+NEW      backend/alembic/versions/0005_admin_monitoring_security.py
+NEW      backend/app/api/v1/endpoints/admin_monitor.py
+MODIFIED backend/app/api/v1/endpoints/auth.py
+MODIFIED backend/app/api/v1/router.py
+MODIFIED backend/app/core/config.py
+MODIFIED backend/app/core/deps.py
+MODIFIED backend/app/core/security.py
+NEW      backend/app/models/monitoring.py
+MODIFIED backend/app/schemas/auth.py
+NEW      backend/app/services/login_security.py
+MODIFIED frontend/src/App.vue
+MODIFIED frontend/src/main.js
+MODIFIED frontend/src/router/index.js
+MODIFIED frontend/src/stores/auth.js
+NEW      frontend/src/views/AdminMonitorView.vue
+MODIFIED frontend/src/views/LoginView.vue
+NEW      tests/test_monitor_security.py
+
+No repository writes, deployments or pushes were performed.
+Copy these files into your existing checkout and run the local Alembic migration before testing.

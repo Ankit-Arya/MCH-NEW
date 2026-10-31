@@ -21,24 +21,19 @@ def get_password_hash(password: str) -> str:
 
 
 def generate_token_id() -> str:
-    """Generate a URL-safe token id for JWT jti."""
-
     return secrets.token_urlsafe(32)
 
 
 def hash_token(token: str) -> str:
-    """Store only a deterministic hash of raw refresh tokens."""
-
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+    return hashlib.sha256(token.encode('utf-8')).hexdigest()
 
 
 def create_access_token(subject: str | int, expires_delta: timedelta | None = None, extra: dict[str, Any] | None = None) -> str:
-    expire = datetime.now(timezone.utc) + (expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES))
+    now = datetime.now(timezone.utc)
+    expire = now + (expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES))
     to_encode: dict[str, Any] = {
-        "exp": expire,
-        "sub": str(subject),
-        "type": "access",
-        "jti": generate_token_id(),
+        'exp': expire, 'sub': str(subject), 'type': 'access',
+        'jti': generate_token_id(), 'auth_at_ms': int(now.timestamp() * 1000),
     }
     if extra:
         to_encode.update(extra)
@@ -47,20 +42,14 @@ def create_access_token(subject: str | int, expires_delta: timedelta | None = No
 
 def create_refresh_token(subject: str | int, token_id: str | None = None) -> str:
     expire = datetime.now(timezone.utc) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
-    return jwt.encode(
-        {
-            "exp": expire,
-            "sub": str(subject),
-            "type": "refresh",
-            "jti": token_id or generate_token_id(),
-        },
-        settings.SECRET_KEY,
-        algorithm=ALGORITHM,
-    )
+    return jwt.encode({
+        'exp': expire, 'sub': str(subject), 'type': 'refresh',
+        'jti': token_id or generate_token_id(),
+    }, settings.SECRET_KEY, algorithm=ALGORITHM)
 
 
 def decode_token(token: str) -> dict[str, Any]:
     try:
         return jwt.decode(token, settings.SECRET_KEY, algorithms=[ALGORITHM])
     except JWTError as exc:
-        raise ValueError("Invalid token") from exc
+        raise ValueError('Invalid token') from exc

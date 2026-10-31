@@ -14,6 +14,7 @@ import ReportsView from '../views/ReportsView.vue'
 import AccessControlView from '../views/AccessControlView.vue'
 import AdminSqlToolView from '../views/AdminSqlToolView.vue'
 import ChemicalMasterView from '../views/ChemicalMasterView.vue'
+import AdminMonitorView from '../views/AdminMonitorView.vue'
 
 const routes = [
   { path: '/login', component: LoginView },
@@ -29,26 +30,18 @@ const routes = [
   { path: '/master', component: MasterDataView, meta: { requiresAuth: true } },
   { path: '/master/chemicals', component: ChemicalMasterView, meta: { requiresAuth: true } },
   { path: '/access-control', component: AccessControlView, meta: { requiresAuth: true } },
-  { path: '/admin/sql', component: AdminSqlToolView, meta: { requiresAuth: true, roles: ['SUPER_ADMIN', 'HK_CELL_ADMIN'] } }
+  { path: '/admin/sql', component: AdminSqlToolView, meta: { requiresAuth: true, roles: ['SUPER_ADMIN', 'HK_CELL_ADMIN'] } },
+  { path: '/admin/monitor', component: AdminMonitorView, meta: { requiresAuth: true, roles: ['SUPER_ADMIN', 'HK_CELL_ADMIN'] } },
 ]
-
 const router = createRouter({ history: createWebHistory(), routes })
-
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
-
   if (to.meta.requiresAuth && !auth.user) {
     const token = localStorage.getItem('access_token')
     if (token) {
       try { await auth.fetchMe() } catch { return '/login' }
-    } else {
-      return '/login'
-    }
+    } else return '/login'
   }
-
-  if (to.meta.roles?.length && !to.meta.roles.includes(auth.user?.role)) {
-    return '/'
-  }
+  if (to.meta.roles?.length && !to.meta.roles.includes(auth.user?.role)) return '/'
 })
-
 export default router
