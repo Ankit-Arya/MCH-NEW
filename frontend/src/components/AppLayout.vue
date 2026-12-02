@@ -46,6 +46,7 @@
           <span v-if="weeklyPendingBadge" class="nav-review-pill compliance-pill">{{ weeklyPendingBadge }}</span>
         </RouterLink>
         <RouterLink to="/help" @click="closeMobileMenu">Help Forum</RouterLink>
+        <a href="/downloads/mch_Ver002.apk" download="mch_Ver002.apk" @click="closeMobileMenu">Download Android App (APK)</a>
         <RouterLink to="/reports" @click="closeMobileMenu">Reports & PDFs</RouterLink>
         <RouterLink to="/reviews" @click="closeMobileMenu">
           Review Queue

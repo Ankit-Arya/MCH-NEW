@@ -137,6 +137,8 @@ backup/
 # ---------------------------------------------------------
 # Uploaded/generated media and reports
 # ---------------------------------------------------------
+# APK releases are deployed out of band and must not bloat Git history.
+apk-releases/
 uploads/
 media/
 storage/

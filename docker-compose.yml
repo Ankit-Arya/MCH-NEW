@@ -99,6 +99,8 @@ services:
     container_name: mch_frontend
     volumes:
     - ./frontend:/app
+    # Read-only APK distribution directory, outside Git and outside the image.
+    - ./apk-releases:/usr/share/nginx/html/downloads:ro
     expose:
       - "80"
     restart: unless-stopped

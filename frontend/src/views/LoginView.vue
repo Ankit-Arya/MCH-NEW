@@ -42,6 +42,10 @@
         </button>
         <button v-if="mode === 'login'" type="button" class="text-link" @click="setMode('change')">Change password</button>
         <button v-else type="button" class="text-link" @click="goLogin">Back to sign in</button>
+        <a v-if="mode === 'login'" class="apk-download-link" href="/downloads/mch_Ver002.apk" download="mch_Ver002.apk">
+          Download Android App (APK)
+        </a>
+        <p v-if="mode === 'login'" class="apk-download-note">For authorized Android devices. Install only the APK provided through this official MCH website.</p>
         <p v-if="mode === 'change'" class="muted password-hint">Forgot your current password? Contact your MCH administrator to reset it.</p>
         <p v-if="error" class="error-box" role="alert">{{ error }}</p>
         <p v-if="notice" class="success-box" role="status">{{ notice }}</p>
@@ -147,6 +151,9 @@ onMounted(loadCaptcha)
 .login-card { min-width:0; padding:clamp(28px,5vw,44px); display:flex; flex-direction:column; justify-content:center; gap:16px; background:rgba(255,255,255,.86); color:#111827; }
 .login-card h2 { margin-bottom:6px; font-size:clamp(26px,3vw,34px); letter-spacing:-.04em; }
 .login-btn { width:100%; }
+.apk-download-link { display:flex; justify-content:center; align-items:center; text-align:center; padding:12px 16px; border:1px solid #93c5fd; border-radius:12px; background:#eff6ff; color:#1e40af; font-weight:800; text-decoration:none; transition:background .15s ease; }
+.apk-download-link:hover, .apk-download-link:focus-visible { background:#dbeafe; }
+.apk-download-note { margin:-6px 0 0; font-size:12px; color:#475569; line-height:1.5; text-align:center; }
 .error-box, .success-box { margin:0; padding:12px; border-radius:12px; font-size:13px; font-weight:700; }
 .error-box { background:#fee2e2; color:#991b1b; }
 .success-box { background:#def7ec; color:#065f46; }
