@@ -5,7 +5,7 @@
         <div>
           <h1>Weekly Station-wise Inspection Compliance</h1>
           <p class="hero-subtitle">
-            Shows whether every mapped SM/EIT has completed the required weekly inspections for every station in your hierarchy.
+            Tracks each SM's three inspections per assigned station and one collective EIT inspection per authorized station each week.
           </p>
         </div>
         <button class="btn btn-primary" type="button" @click="load" :disabled="loading">
@@ -37,7 +37,7 @@
       <div class="summary-card" :class="summary.pending_rows ? 'attention' : 'ok'">
         <span>Pending rows</span>
         <strong>{{ summary.pending_rows }}</strong>
-        <small>SM/EIT + station rows</small>
+        <small>SM/station + EIT-team/station rows</small>
       </div>
     </section>
 

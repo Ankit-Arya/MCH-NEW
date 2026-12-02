@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     KPI6_THRESHOLD_PERCENT: float = 90
     KPI6_PENALTY_PERCENT: float = 5
 
+    AUTO_FORWARD_ENABLED: bool = False
+    AUTO_FORWARD_ACTIVATED_AT: str | None = None  # ISO UTC activation; required when enabled
+    BILLING_PROCESSING_DAY: int = 5
     model_config = SettingsConfigDict(env_file='.env', env_file_encoding='utf-8', extra='ignore')
 
 

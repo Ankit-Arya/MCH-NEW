@@ -2,7 +2,7 @@ from fastapi import APIRouter
 from app.api.v1.endpoints import (
     auth, master, inspections, reviews, kpi, dashboard, reports,
     users, access_control, admin_sql, kpi_chemicals, weekly_compliance,
-    help, evidence_preview, inspection_report_json, admin_monitor,
+    help, evidence_preview, inspection_report_json, admin_monitor, invoices,
 )
 
 api_router = APIRouter()
@@ -16,6 +16,7 @@ api_router.include_router(inspections.router, prefix='/inspections', tags=['Insp
 api_router.include_router(inspection_report_json.router, prefix='/inspection_json', tags=['Inspections JSON'])
 api_router.include_router(weekly_compliance.router, prefix='/weekly-compliance', tags=['Weekly Compliance'])
 api_router.include_router(kpi_chemicals.router, prefix='/kpi-chemicals', tags=['KPI Chemicals'])
+api_router.include_router(invoices.router, prefix='/invoices', tags=['Invoice & Penalty'])
 api_router.include_router(reviews.router, prefix='/reviews', tags=['Reviews'])
 api_router.include_router(kpi.router, prefix='/kpi', tags=['KPI'])
 api_router.include_router(dashboard.router, prefix='/dashboard', tags=['Dashboard'])

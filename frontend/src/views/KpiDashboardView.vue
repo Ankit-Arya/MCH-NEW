@@ -72,6 +72,7 @@
       <div class="plain-help section-gap">
         <strong>How to use:</strong>
         Select the billing month and contract name, calculate KPI-6 after GM/Ops final approval, then check the station drill-down.
+        Billing processing occurs on the 5th of the following month; the existing calendar-month inspection periods are unchanged.
         Only GM/Ops-approved inspections contribute to monthly KPI score and penalty; pending inspections block calculation.
       </div>
     </section>

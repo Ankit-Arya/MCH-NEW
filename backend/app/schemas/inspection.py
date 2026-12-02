@@ -34,6 +34,7 @@ class InspectionStartIn(BaseModel):
 
 
 class InspectionDraftIn(BaseModel):
+    contractor_acknowledged: bool = False
     """Legacy checklist payload retained for backward compatibility.
 
     The new mobile-friendly UI uses InspectionEntryCreate instead.
@@ -72,6 +73,7 @@ class InspectionEntryUpdate(BaseModel):
 
 class InspectionEntrySubmitIn(BaseModel):
     remarks: str | None = None
+    contractor_acknowledged: bool = False
 
 
 class InspectionOut(BaseModel):

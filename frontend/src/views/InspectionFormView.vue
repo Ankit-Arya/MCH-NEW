@@ -89,6 +89,16 @@
           satisfy the mandatory photo count from master data.
         </p>
       </div>
+      <div class="section-gap" aria-live="polite">
+        <strong>Tentative overall inspection percentage:</strong>
+        <strong v-if="tentativePercent !== null">{{ tentativePercent.toFixed(2) }}%</strong>
+        <span v-else class="muted">Save at least one graded entry to calculate</span>
+        <small class="muted">Provisional, calculated from saved, non-deleted entries; final score may change if entries change.</small>
+      </div>
+      <label v-if="requiresContractorAcknowledgement" class="section-gap" style="display:flex;align-items:center;gap:.6rem">
+        <input type="checkbox" v-model="contractorAcknowledged" :disabled="!canEdit" />
+        <strong>I have taken acknowledgement from contractor staff.</strong>
+      </label>
       <div class="submit-actions">
         <button class="btn btn-muted" @click="loadEntries">
           Refresh Entries
@@ -96,7 +106,7 @@
         <button
           class="btn btn-primary"
           @click="submitInspection"
-          :disabled="submitting || !entries.length || !canEdit"
+          :disabled="submitting || !entries.length || !canEdit || (requiresContractorAcknowledgement && !contractorAcknowledged)"
         >
           {{ submitting ? "Submitting..." : "Submit Inspection" }}
         </button>
@@ -120,6 +130,8 @@ const route = useRoute();
 const loading = ref(true);
 const loadingSubAreas = ref(false);
 const saving = ref(false);
+const contractorAcknowledged = ref(false);
+const tentativeFromServer = ref(null);
 const submitting = ref(false);
 const inspection = ref(null);
 const checklist = ref({ attributes: [], grades: [] });
@@ -140,6 +152,8 @@ const metadata = reactive({
   captured_at: null,
 });
 
+const requiresContractorAcknowledgement = computed(() => inspection.value?.inspection_type === 'SM_INSPECTION');
+const tentativePercent = computed(() => tentativeFromServer.value);
 const canEdit = computed(() =>
   ["DRAFT", "RETURNED_FOR_CLARIFICATION"].includes(inspection.value?.status),
 );
@@ -269,9 +283,9 @@ async function loadSubAreas(attributeId) {
 }
 
 async function loadEntries() {
-  entries.value = (
-    await api.get(`/inspections/${route.params.id}/entries`)
-  ).data;
+  entries.value = (await api.get(`/inspections/${route.params.id}/entries`)).data;
+  const preview = (await api.get(`/inspections/${route.params.id}/tentative-score`)).data;
+  tentativeFromServer.value = preview.tentative_percent ?? null;
 }
 
 function appendOptionalFormValue(fd, key, value) {
@@ -432,6 +446,7 @@ async function submitInspection() {
   try {
     const { data } = await api.post(`/inspections/${route.params.id}/submit`, {
       remarks: inspection.value?.remarks || null,
+      contractor_acknowledged: requiresContractorAcknowledgement.value ? contractorAcknowledged.value : false,
     });
     inspection.value = data;
     message.value = "Inspection submitted for review.";

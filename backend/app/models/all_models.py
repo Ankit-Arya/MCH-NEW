@@ -387,7 +387,7 @@ class InspectionWorkflowHistory(Base, TimestampMixin):
     inspection_id: Mapped[int] = mapped_column(ForeignKey("inspections.id"), nullable=False)
     from_status: Mapped[str | None] = mapped_column(String(80))
     to_status: Mapped[str] = mapped_column(String(80), nullable=False)
-    action_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    action_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     action: Mapped[str] = mapped_column(String(120), nullable=False)
     remarks: Mapped[str | None] = mapped_column(Text)
 

@@ -51,6 +51,7 @@
           Review Queue
           <span v-if="pendingReviewNotice.count" class="nav-review-pill">{{ pendingReviewNotice.count }}</span>
         </RouterLink>
+        <RouterLink to="/invoices" @click="closeMobileMenu">Invoices</RouterLink>
         <RouterLink to="/kpi" @click="closeMobileMenu">KPI & Penalty</RouterLink>
         <RouterLink to="/master" @click="closeMobileMenu">Master Data</RouterLink>
         <RouterLink to="/master/chemicals" @click="closeMobileMenu">Chemical Mapping</RouterLink>

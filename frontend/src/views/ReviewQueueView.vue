@@ -61,6 +61,7 @@
                   <span class="badge" :class="statusClass(i.status)">{{ statusLabel(i.status) }}</span>
             <span v-if="isEmergency(i)" class="badge red">Emergency</span>
                   <span class="tracker-button-sub">{{ trackerButtonText(i) }}</span>
+                  <small v-if="i.workflow_tracker?.forwarding_due_at" class="muted">48h deadline: {{ formatForwardDue(i.workflow_tracker.forwarding_due_at) }} <b v-if="i.workflow_tracker.is_overdue">(Overdue)</b></small>
                 </button>
               </td>
               <td>
@@ -393,6 +394,7 @@ async function goNext() { if (pagination.has_next) { pagination.page += 1; await
 async function goLast() { pagination.page = pagination.pages; await loadPage() }
 function cleanupPdfUrl() { if (pdfPreview.url) { window.URL.revokeObjectURL(pdfPreview.url); pdfPreview.url = '' } }
 function closePdfPreview() { pdfPreview.open = false; cleanupPdfUrl() }
+function formatForwardDue(value) { return value ? new Date(value + (value.endsWith("Z") ? "" : "Z")).toLocaleString("en-IN") : "-" }
 function statusLabel(status) {
   const labels = {
     UNDER_LINE_MANAGER_REVIEW: 'SUBMITTED TO LM/AM',

@@ -744,6 +744,17 @@ async def upload_entry_media(
     return row
 
 
+@router.get("/{inspection_id}/tentative-score")
+def tentative_score(inspection_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    from app.services.inspection_scoring import inspection_percent
+    inspection = db.get(Inspection, inspection_id)
+    if not inspection:
+        raise HTTPException(status_code=404, detail="Inspection not found")
+    require_inspection_access(db, user, inspection)
+    score = inspection_percent(db, inspection_id)
+    return {"inspection_id": inspection_id, "tentative_percent": score, "is_provisional": True}
+
+
 @router.post("/{inspection_id}/submit", response_model=InspectionOut)
 def submit(
     inspection_id: int,
@@ -754,6 +765,16 @@ def submit(
     inspection = db.get(Inspection, inspection_id)
     if not inspection:
         raise HTTPException(status_code=404, detail="Inspection not found")
+
+    # Server-side enforcement for both entry-based and legacy SM submissions.
+    if user.role and user.role.code == RoleCode.STATION_MANAGER:
+        if not payload or not getattr(payload, "contractor_acknowledged", False):
+            raise HTTPException(status_code=422, detail="I have taken acknowledgement from contractor staff. must be checked before submission")
+        details = dict(inspection.device_info or {})
+        details["contractor_staff_acknowledged"] = True
+        details["contractor_staff_acknowledged_by"] = user.id
+        details["contractor_staff_acknowledged_at"] = datetime.utcnow().isoformat()
+        inspection.device_info = details
 
     # New UI path: if the inspection has entry records, use entry-based validation.
     has_entries = db.query(InspectionEntry).filter(

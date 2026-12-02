@@ -1,4 +1,5 @@
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from io import BytesIO
 import hashlib
 import hmac
@@ -35,6 +36,8 @@ from app.models.all_models import (
 from app.models.kpi_chemical import ChemicalInspectionEntry, InspectionKpiContext, KPI_CHEMICALS
 from app.services.media_service import download_bytes
 
+from app.services.inspection_scoring import mean_percent
+
 router = APIRouter()
 
 EVIDENCE_LINK_TTL_SECONDS = 7 * 24 * 60 * 60
@@ -50,11 +53,9 @@ REPORT_TEXT = colors.black
 
 def _inspection_score(inspection: Inspection) -> float:
     entries = [e for e in getattr(inspection, "entries", []) if not e.is_deleted]
-    if entries:
-        return round(sum(e.grade_percentage for e in entries) / len(entries), 2)
-    if inspection.attribute_scores:
-        return round(sum(s.grade_percentage for s in inspection.attribute_scores) / len(inspection.attribute_scores), 2)
-    return 0.0
+    values = ([e.grade_percentage for e in entries] if entries
+              else [s.grade_percentage for s in inspection.attribute_scores])
+    return mean_percent(values) or 0.0
 
 
 def _configure_pdf_styles():
@@ -371,7 +372,7 @@ def _build_report_header(styles, title: str, subtitle: str | None = None) -> Tab
     return header
 
 
-def _build_metadata_table(inspection: Inspection, styles) -> Table:
+def _build_metadata_table(inspection: Inspection, styles, overall_override: float | None = None) -> Table:
     metadata = [
         [
             Paragraph("Inspection No", styles["MetaLabel"]),
@@ -398,7 +399,7 @@ def _build_metadata_table(inspection: Inspection, styles) -> Table:
             Paragraph("Status", styles["MetaLabel"]),
             Paragraph(_safe_text(_status_label(inspection.status.value)), styles["MetaValue"]),
             Paragraph("Inspection Score", styles["MetaLabel"]),
-            Paragraph(f"<b>{_inspection_score(inspection)}%</b>", styles["MetaValue"]),
+            Paragraph(f"<b>{(overall_override if overall_override is not None else _inspection_score(inspection)):.2f}%</b>", styles["MetaValue"]),
         ],
     ]
     table = Table(metadata, colWidths=[78, 190, 78, 189])
@@ -444,7 +445,9 @@ def _draw_pdf_footer(canvas, doc):
     canvas.line(doc.leftMargin, footer_y + 10, page_width - doc.rightMargin, footer_y + 10)
     canvas.setFont("Helvetica", 8)
     canvas.setFillColor(REPORT_MUTED)
-    canvas.drawString(doc.leftMargin, footer_y, "MCH KPI-6 Inspection Platform")
+    canvas.drawString(doc.leftMargin, footer_y, "KPI-6 Inspection")
+    stamp = getattr(doc, "generated_at_ist", "")
+    canvas.drawCentredString(page_width / 2, footer_y, f"Generated: {stamp}")
     canvas.drawRightString(page_width - doc.rightMargin, footer_y, f"Page {canvas.getPageNumber()}")
     canvas.restoreState()
 
@@ -705,7 +708,12 @@ def _build_approval_remarks_table(db: Session, inspection: Inspection, styles):
         .all()
     )
 
-    if not reviews:
+    from app.models.all_models import InspectionWorkflowHistory
+    automatic = db.query(InspectionWorkflowHistory).filter(
+        InspectionWorkflowHistory.inspection_id == inspection.id,
+        InspectionWorkflowHistory.action.in_(["AUTO_FORWARD_LM_TO_DGM", "AUTO_FORWARD_DGM_TO_GM"]),
+    ).order_by(InspectionWorkflowHistory.created_at.asc()).all()
+    if not reviews and not automatic:
         return []
 
     data = [[
@@ -727,6 +735,15 @@ def _build_approval_remarks_table(db: Session, inspection: Inspection, styles):
             _p(by_text, styles["TableCell"]),
             _p(_format_review_datetime(review.reviewed_at), styles["TableCellCenter"]),
             _p(review.comments or "-", styles["TableCell"]),
+        ])
+
+    for h in automatic:
+        data.append([
+            _p("Line Manager" if h.action == "AUTO_FORWARD_LM_TO_DGM" else "DGM", styles["TableCellCenter"]),
+            _p("Automatically forwarded after 48h", styles["TableCell"]),
+            _p("System", styles["TableCell"]),
+            _p(_format_review_datetime(h.created_at), styles["TableCellCenter"]),
+            _p(h.remarks or "-", styles["TableCell"]),
         ])
 
     table = Table(data, repeatRows=1, colWidths=[72, 112, 118, 88, 145])
@@ -769,6 +786,13 @@ def _chemical_summary(entries: list[ChemicalInspectionEntry]) -> dict:
         "score_percent": score,
         "below_threshold": score < 90,
     }
+
+
+def _overall_inspection_score(db: Session, inspection: Inspection) -> float:
+    if _inspection_kpi_category(db, inspection.id) == KPI_CHEMICALS:
+        entries = db.query(ChemicalInspectionEntry).filter(ChemicalInspectionEntry.inspection_id == inspection.id).all()
+        return float(_chemical_summary(entries)["score_percent"])
+    return _inspection_score(inspection)
 
 
 def _build_chemical_findings_table(db: Session, inspection: Inspection, styles):
@@ -888,11 +912,14 @@ def inspection_pdf(inspection_id: int, request: Request, db: Session = Depends(g
     buffer = BytesIO()
     styles = _configure_pdf_styles()
     doc = SimpleDocTemplate(buffer, pagesize=A4, rightMargin=30, leftMargin=30, topMargin=28, bottomMargin=28)
+    doc.generated_at_ist = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%d-%m-%Y %H:%M:%S IST")
     story = []
-    story.append(_build_report_header(styles, "Inspection Report Summary"))
+    story.append(_build_report_header(styles, "KPI-6 Inspection"))
     story.append(Spacer(1, 14))
     story.append(Paragraph("Inspection Metadata", styles["SectionTitle"]))
-    story.append(_build_metadata_table(inspection, styles))
+    overall = _overall_inspection_score(db, inspection)
+    story.append(_build_metadata_table(inspection, styles, overall_override=overall))
+    story.append(Paragraph(f"Overall Inspection Percentage: <b>{overall:.2f}%</b>", styles["Normal"]))
     story.extend(_build_emergency_banner(inspection, styles))
     story.append(Spacer(1, 14))
     if _inspection_kpi_category(db, inspection.id) == KPI_CHEMICALS:
@@ -1019,7 +1046,9 @@ def inspections_pdf(
     buffer = BytesIO()
     styles = _configure_pdf_styles()
     doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), rightMargin=22, leftMargin=22, topMargin=24, bottomMargin=20)
-    story = [Paragraph("DMRC MCH KPI-6 Entry-wise Inspection Register", styles["SectionTitle"])]
+    doc.generated_at_ist = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%d-%m-%Y %H:%M:%S IST")
+    story = [Paragraph("KPI-6 Inspection", styles["SectionTitle"]),
+             Paragraph("Entry-wise Inspection Register", styles["Normal"])]
     story.append(Paragraph(
         f"Filters: From <b>{_safe_text(from_date)}</b> To <b>{_safe_text(to_date)}</b> | "
         f"Station <b>{_safe_text(station_id, 'All')}</b> | Contract <b>{_safe_text(contract_id, 'All')}</b> | "
@@ -1039,6 +1068,7 @@ def inspections_pdf(
         Paragraph("Sub-area", styles["TableHeader"]),
         Paragraph("Grade", styles["TableHeader"]),
         Paragraph("P / V", styles["TableHeader"]),
+        Paragraph("Overall %", styles["TableHeader"]),
     ]]
     for i in inspections:
         entries = db.query(InspectionEntry).filter_by(inspection_id=i.id, is_deleted=False).order_by(InspectionEntry.id).all()
@@ -1056,6 +1086,7 @@ def inspections_pdf(
                     _p(e.sub_area.name if e.sub_area else e.sub_area_id, styles["TableCell"]),
                     _p(f"{e.grade_code} ({e.grade_percentage}%)", styles["TableCellCenter"]),
                     _p(f"{photos}/{videos}", styles["TableCellCenter"]),
+                    _p(f"{_overall_inspection_score(db, i):.2f}%", styles["TableCellCenter"]),
                 ])
         else:
             data.append([
@@ -1069,6 +1100,7 @@ def inspections_pdf(
                 _p("-", styles["TableCellCenter"]),
                 _p(f"{_inspection_score(i)}%", styles["TableCellCenter"]),
                 _p(str(len(i.media or [])), styles["TableCellCenter"]),
+                _p(f"{_overall_inspection_score(db, i):.2f}%", styles["TableCellCenter"]),
             ])
     if len(data) == 1:
         data.append([
@@ -1082,9 +1114,10 @@ def inspections_pdf(
             _p("-", styles["TableCellCenter"]),
             _p("-", styles["TableCellCenter"]),
             _p("-", styles["TableCellCenter"]),
+            _p("-", styles["TableCellCenter"]),
         ])
 
-    table = Table(data, repeatRows=1, colWidths=[115, 58, 95, 95, 105, 48, 110, 105, 62, 35])
+    table = Table(data, repeatRows=1, colWidths=[108, 51, 84, 84, 91, 43, 100, 96, 58, 31, 50])
     table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.white),
         ("TEXTCOLOR", (0, 0), (-1, 0), REPORT_TEXT),

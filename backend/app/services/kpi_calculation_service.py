@@ -20,6 +20,8 @@ from app.models.all_models import (
     PenaltyCalculation,
 )
 
+from app.services.inspection_scoring import monthly_weight_group, inspection_percent
+
 
 # In this application DGM_APPROVED is the terminal "Final approved by GM/Ops"
 # status kept for compatibility with older table values. CLOSED is accepted for
@@ -76,25 +78,7 @@ def _approved_inspection_count(db: Session, contract_id: int, cycle: BillingCycl
 
 
 def _inspection_score(db: Session, inspection_id: int) -> float:
-    """Return an inspection score from the current entry-based UI, with legacy fallback."""
-
-    entry_avg = (
-        db.query(func.avg(InspectionEntry.grade_percentage))
-        .filter(
-            InspectionEntry.inspection_id == inspection_id,
-            InspectionEntry.is_deleted.is_(False),
-        )
-        .scalar()
-    )
-    if entry_avg is not None:
-        return float(entry_avg or 0)
-
-    legacy_avg = (
-        db.query(func.avg(InspectionAttributeScore.grade_percentage))
-        .filter(InspectionAttributeScore.inspection_id == inspection_id)
-        .scalar()
-    )
-    return float(legacy_avg or 0)
+    return inspection_percent(db, inspection_id) or 0.0
 
 
 def _average_for_type(
@@ -109,20 +93,21 @@ def _average_for_type(
         .filter(
             Inspection.contract_id == contract_id,
             Inspection.station_id == station_id,
-            Inspection.inspection_type == inspection_type,
             Inspection.inspection_date >= cycle.start_date,
             Inspection.inspection_date <= cycle.end_date,
             Inspection.status.in_(list(KPI_APPROVED_STATUSES)),
         )
         .all()
     )
+    bucket = "SM" if inspection_type == InspectionType.SM_INSPECTION else "EIT"
+    inspections = [i for i in inspections if monthly_weight_group(i) == bucket]
     if not inspections:
         return 0.0, 0
     scores = [_inspection_score(db, i.id) for i in inspections]
     return round(sum(scores) / len(scores), 2), len(scores)
 
 
-def calculate_monthly_kpi6(db: Session, billing_cycle_id: int, contract_id: int) -> dict:
+def calculate_monthly_kpi6(db: Session, billing_cycle_id: int, contract_id: int, *, commit: bool = True) -> dict:
     cycle = db.get(BillingCycle, billing_cycle_id)
     contract = db.get(Contract, contract_id)
     if not cycle or not contract:
@@ -220,7 +205,10 @@ def calculate_monthly_kpi6(db: Session, billing_cycle_id: int, contract_id: int)
     penalty.penalty_amount = penalty_amount
     penalty.status = "GENERATED_AFTER_GM_APPROVAL"
 
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     return {
         "contract_id": contract_id,
         "billing_cycle_id": billing_cycle_id,

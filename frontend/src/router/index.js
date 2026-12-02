@@ -14,6 +14,7 @@ import ReportsView from '../views/ReportsView.vue'
 import AccessControlView from '../views/AccessControlView.vue'
 import AdminSqlToolView from '../views/AdminSqlToolView.vue'
 import ChemicalMasterView from '../views/ChemicalMasterView.vue'
+import InvoiceMonitorView from '../views/InvoiceMonitorView.vue'
 import AdminMonitorView from '../views/AdminMonitorView.vue'
 
 const routes = [
@@ -26,6 +27,7 @@ const routes = [
   { path: '/help', component: HelpForumView, meta: { requiresAuth: true } },
   { path: '/reports', component: ReportsView, meta: { requiresAuth: true } },
   { path: '/reviews', component: ReviewQueueView, meta: { requiresAuth: true } },
+  { path: '/invoices', component: InvoiceMonitorView, meta: { requiresAuth: true } },
   { path: '/kpi', component: KpiDashboardView, meta: { requiresAuth: true } },
   { path: '/master', component: MasterDataView, meta: { requiresAuth: true } },
   { path: '/master/chemicals', component: ChemicalMasterView, meta: { requiresAuth: true } },

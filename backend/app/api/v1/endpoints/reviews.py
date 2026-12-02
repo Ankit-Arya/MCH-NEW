@@ -1,4 +1,5 @@
 from math import ceil
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -19,6 +20,8 @@ from app.models.all_models import (
 from app.schemas.review import ReviewIn, ReviewOut
 from app.services.review_service import review_by_line_manager, review_by_dgm, review_by_gm
 
+from app.services.inspection_scoring import inspection_percent
+
 router = APIRouter()
 
 
@@ -32,20 +35,7 @@ def _pending_query(db: Session, user: User):
 
 
 def _inspection_score(db: Session, inspection_id: int) -> float:
-    entries = db.query(InspectionEntry).filter(
-        InspectionEntry.inspection_id == inspection_id,
-        InspectionEntry.is_deleted.is_(False),
-    ).all()
-    if entries:
-        return round(sum(e.grade_percentage or 0 for e in entries) / len(entries), 2)
-
-    scores = db.query(InspectionAttributeScore).filter(
-        InspectionAttributeScore.inspection_id == inspection_id,
-    ).all()
-    if scores:
-        return round(sum(s.grade_percentage or 0 for s in scores) / len(scores), 2)
-
-    return 0.0
+    return inspection_percent(db, inspection_id) or 0.0
 
 
 def _iso(value):
@@ -119,6 +109,14 @@ def _stage(key: str, label: str, status: str, at=None, by: str | None = None, ac
     }
 
 
+def _auto_stage_history(db: Session, inspection_id: int, action: str):
+    from app.models.all_models import InspectionWorkflowHistory
+    return db.query(InspectionWorkflowHistory).filter(
+        InspectionWorkflowHistory.inspection_id == inspection_id,
+        InspectionWorkflowHistory.action == action,
+    ).order_by(InspectionWorkflowHistory.created_at.desc(), InspectionWorkflowHistory.id.desc()).first()
+
+
 def _workflow_tracker(db: Session, inspection: Inspection) -> dict:
     reviews = (
         db.query(InspectionReview)
@@ -130,6 +128,8 @@ def _workflow_tracker(db: Session, inspection: Inspection) -> dict:
     dgm_review = _latest_review(reviews, "DGM")
     gm_review = _latest_review(reviews, "GM")
 
+    lm_auto = _auto_stage_history(db, inspection.id, "AUTO_FORWARD_LM_TO_DGM")
+    dgm_auto = _auto_stage_history(db, inspection.id, "AUTO_FORWARD_DGM_TO_GM")
     current_status = inspection.status.value if inspection.status else None
     submitter_name = inspection.submitter.name if inspection.submitter else None
     emergency = _emergency_payload(inspection)
@@ -139,6 +139,19 @@ def _workflow_tracker(db: Session, inspection: Inspection) -> dict:
             f"EMERGENCY INSPECTION. Reason: {emergency['emergency_reason'] or 'Not provided'}. "
             + submitted_note
         )
+
+    forwarding_due = None
+    hours_remaining = None
+    if current_status in (InspectionStatus.UNDER_LINE_MANAGER_REVIEW.value, InspectionStatus.LINE_MANAGER_RECOMMENDED.value):
+        from app.models.all_models import InspectionWorkflowHistory
+        latest = db.query(InspectionWorkflowHistory).filter(
+            InspectionWorkflowHistory.inspection_id == inspection.id,
+            InspectionWorkflowHistory.to_status == current_status,
+        ).order_by(InspectionWorkflowHistory.created_at.desc(), InspectionWorkflowHistory.id.desc()).first()
+        entered = latest.created_at if latest else inspection.submitted_at
+        if entered:
+            forwarding_due = entered + timedelta(hours=48)
+            hours_remaining = round((forwarding_due - datetime.utcnow()).total_seconds() / 3600, 2)
 
     stages = [
         _stage(
@@ -160,20 +173,20 @@ def _workflow_tracker(db: Session, inspection: Inspection) -> dict:
         _stage(
             "line_manager",
             "LM/AM forwarding",
-            "done" if lm_review else ("current" if current_status == InspectionStatus.UNDER_LINE_MANAGER_REVIEW.value else "pending"),
-            lm_review.reviewed_at if lm_review else None,
-            lm_review.reviewer.name if lm_review and lm_review.reviewer else None,
+            "done" if (lm_review or lm_auto) else ("current" if current_status == InspectionStatus.UNDER_LINE_MANAGER_REVIEW.value else "pending"),
+            lm_review.reviewed_at if lm_review else (lm_auto.created_at if lm_auto else None),
+            lm_review.reviewer.name if lm_review and lm_review.reviewer else ("System" if lm_auto else None),
             lm_review.action.value if lm_review and getattr(lm_review.action, "value", None) else None,
-            lm_review.comments if lm_review else "LM/AM can forward to DGM or return for clarification.",
+            lm_review.comments if lm_review else (lm_auto.remarks if lm_auto else "LM/AM can forward to DGM or return for clarification."),
         ),
         _stage(
             "dgm",
             "DGM forwarding",
-            "done" if dgm_review else ("current" if current_status == InspectionStatus.LINE_MANAGER_RECOMMENDED.value else "pending"),
-            dgm_review.reviewed_at if dgm_review else None,
-            dgm_review.reviewer.name if dgm_review and dgm_review.reviewer else None,
+            "done" if (dgm_review or dgm_auto) else ("current" if current_status == InspectionStatus.LINE_MANAGER_RECOMMENDED.value else "pending"),
+            dgm_review.reviewed_at if dgm_review else (dgm_auto.created_at if dgm_auto else None),
+            dgm_review.reviewer.name if dgm_review and dgm_review.reviewer else ("System" if dgm_auto else None),
             dgm_review.action.value if dgm_review and getattr(dgm_review.action, "value", None) else None,
-            dgm_review.comments if dgm_review else "DGM can forward to GM/Ops or return for clarification.",
+            dgm_review.comments if dgm_review else (dgm_auto.remarks if dgm_auto else "DGM can forward to GM/Ops or return for clarification."),
         ),
         _stage(
             "gm",
@@ -194,6 +207,9 @@ def _workflow_tracker(db: Session, inspection: Inspection) -> dict:
         "inspection_no": inspection.inspection_no,
         "current_status": current_status,
         "current_stage": current["label"] if current else None,
+        "forwarding_due_at": _iso(forwarding_due),
+        "hours_remaining": hours_remaining,
+        "is_overdue": bool(hours_remaining is not None and hours_remaining < 0),
         "completed_count": len(completed),
         "total_count": len(stages),
         "stages": stages,
@@ -278,7 +294,7 @@ def workflow_trackers(payload: WorkflowTrackerRequest, db: Session = Depends(get
 
 @router.post("/{inspection_id}/line-manager", response_model=ReviewOut)
 def line_manager_review(inspection_id: int, payload: ReviewIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    inspection = db.get(Inspection, inspection_id)
+    inspection = db.query(Inspection).filter(Inspection.id == inspection_id).with_for_update().one_or_none()
     if not inspection:
         raise HTTPException(status_code=404, detail="Inspection not found")
     return review_by_line_manager(db, inspection, payload, user)
@@ -286,7 +302,7 @@ def line_manager_review(inspection_id: int, payload: ReviewIn, db: Session = Dep
 
 @router.post("/{inspection_id}/dgm", response_model=ReviewOut)
 def dgm_review(inspection_id: int, payload: ReviewIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    inspection = db.get(Inspection, inspection_id)
+    inspection = db.query(Inspection).filter(Inspection.id == inspection_id).with_for_update().one_or_none()
     if not inspection:
         raise HTTPException(status_code=404, detail="Inspection not found")
     return review_by_dgm(db, inspection, payload, user)
@@ -294,7 +310,7 @@ def dgm_review(inspection_id: int, payload: ReviewIn, db: Session = Depends(get_
 
 @router.post("/{inspection_id}/gm", response_model=ReviewOut)
 def gm_review(inspection_id: int, payload: ReviewIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    inspection = db.get(Inspection, inspection_id)
+    inspection = db.query(Inspection).filter(Inspection.id == inspection_id).with_for_update().one_or_none()
     if not inspection:
         raise HTTPException(status_code=404, detail="Inspection not found")
     return review_by_gm(db, inspection, payload, user)

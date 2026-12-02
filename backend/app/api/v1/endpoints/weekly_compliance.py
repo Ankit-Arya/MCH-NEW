@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
@@ -9,9 +9,9 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
 from app.core.deps import get_current_user
-from app.core.permissions import get_scope_user_ids
+from app.core.permissions import get_scope_user_ids, get_accessible_station_ids
 from app.models.access_control import UserSupervisorAccess
-from app.models.all_models import Inspection, InspectionStatus, MediaType, RoleCode, Station, User, UserStationAccess
+from app.models.all_models import Inspection, InspectionStatus, InspectionType, MediaType, Role, RoleCode, Station, User, UserStationAccess, UserLineAccess
 
 router = APIRouter()
 
@@ -121,8 +121,9 @@ def _weekly_counts(db: Session, user_ids: list[int], week_start: date, week_end:
         db.query(Inspection.submitted_by, Inspection.station_id, func.count(Inspection.id))
         .filter(
             Inspection.submitted_by.in_(user_ids),
-            Inspection.inspection_date >= week_start,
-            Inspection.inspection_date <= week_end,
+            Inspection.submitted_at >= datetime.combine(week_start, datetime.min.time()),
+            Inspection.submitted_at < datetime.combine(week_end + timedelta(days=1), datetime.min.time()),
+            Inspection.inspection_type == InspectionType.SM_INSPECTION,
             Inspection.status.in_(SUBMITTED_WEEKLY_STATUSES),
         )
         .group_by(Inspection.submitted_by, Inspection.station_id)
@@ -180,8 +181,8 @@ def _supervisor_names_for(user: User, parents: dict[int, list[User]]) -> dict[st
     }
 
 
-def _build_weekly_report(db: Session, actor: User, only_pending: bool = False) -> dict[str, Any]:
-    week_start, week_end = _current_week_window()
+def _build_weekly_report(db: Session, actor: User, only_pending: bool = False, selected_week_start: date | None = None) -> dict[str, Any]:
+    week_start, week_end = _current_week_window(selected_week_start)
     inspectors = _visible_inspectors(db, actor)
     inspector_ids = [int(user.id) for user in inspectors]
 
@@ -264,6 +265,59 @@ def _build_weekly_report(db: Session, actor: User, only_pending: bool = False) -
                 }
             )
 
+    # EIT is a collective team obligation: exactly one target per visible station,
+    # not one target per EIT member or per EIT station mapping.
+    rows = [row for row in rows if row.get("role") != RoleCode.EIT_MEMBER.value]
+    actor_role = _role_code(actor)
+    eit_visible = actor_role in {
+        RoleCode.SUPER_ADMIN, RoleCode.HK_CELL_ADMIN, RoleCode.GM_OPS,
+        RoleCode.AM_MGR_HK, RoleCode.DGM_HK, RoleCode.EIT_MEMBER,
+    }
+    if eit_visible:
+        visible_station_ids = get_accessible_station_ids(db, actor)
+        if visible_station_ids is not None:
+            visible_station_ids = set(visible_station_ids)
+            scoped_ids = get_scope_user_ids(db, actor, include_self=True) or set()
+            if scoped_ids:
+                line_rows = db.query(UserLineAccess.line_id).filter(
+                    UserLineAccess.user_id.in_(scoped_ids), UserLineAccess.is_active.is_(True),
+                ).all()
+                line_ids = [r.line_id for r in line_rows]
+                if line_ids:
+                    visible_station_ids.update(s.id for s in db.query(Station.id).filter(
+                        Station.line_id.in_(line_ids), Station.is_active.is_(True),
+                    ).all())
+        sq = db.query(Station).filter(Station.is_active.is_(True))
+        if visible_station_ids is not None:
+            sq = sq.filter(Station.id.in_(visible_station_ids)) if visible_station_ids else sq.filter(False)
+        candidate_stations = sq.order_by(Station.station_name.asc()).all()
+        eit_counts = dict(db.query(Inspection.station_id, func.count(Inspection.id)).join(
+            User, User.id == Inspection.submitted_by).join(Role, Role.id == User.role_id).filter(
+            Role.code == RoleCode.EIT_MEMBER,
+            Inspection.inspection_type == InspectionType.EIT_INSPECTION,
+            Inspection.status.in_(SUBMITTED_WEEKLY_STATUSES),
+            Inspection.submitted_at >= datetime.combine(week_start, datetime.min.time()),
+            Inspection.submitted_at < datetime.combine(week_end + timedelta(days=1), datetime.min.time()),
+        ).group_by(Inspection.station_id).all())
+        for station in candidate_stations:
+            unique_station_ids.add(int(station.id))
+            completed = int(eit_counts.get(station.id, 0))
+            remaining = max(0, 1 - completed)
+            if only_pending and not remaining:
+                continue
+            rows.append({
+                "inspector_id": 0, "inspector_name": "EIT Team (collective)",
+                "emp_number": None, "username": "EIT-TEAM", "role": RoleCode.EIT_MEMBER.value,
+                "role_label": "EIT Team", "station_id": station.id,
+                "station_name": station.station_name, "station_code": station.station_code,
+                "week_start": week_start.isoformat(), "week_end": week_end.isoformat(),
+                "required": 1, "completed": completed, "completed_capped": min(1, completed),
+                "remaining": remaining, "is_complete": remaining == 0,
+                "status": "COMPLETE" if remaining == 0 else "PENDING",
+                "message": "EIT team weekly target completed." if remaining == 0 else "One collective EIT inspection pending for this station.",
+                "line_manager": None, "dgm": None, "gm": None,
+            })
+
     rows.sort(key=lambda r: (r.get("is_complete", False), str(r.get("inspector_name") or ""), str(r.get("station_name") or "")))
 
     counted_rows = [row for row in rows if row["station_id"] is not None]
@@ -302,8 +356,8 @@ def _build_weekly_report(db: Session, actor: User, only_pending: bool = False) -
 
 
 @router.get("/summary")
-def weekly_compliance_summary(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    report = _build_weekly_report(db, user, only_pending=False)
+def weekly_compliance_summary(week_start: date | None = Query(None), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    report = _build_weekly_report(db, user, only_pending=False, selected_week_start=week_start)
     return {
         "week_start": report["week_start"],
         "week_end": report["week_end"],
@@ -318,7 +372,8 @@ def weekly_compliance_summary(db: Session = Depends(get_db), user: User = Depend
 @router.get("/report")
 def weekly_compliance_report(
     only_pending: bool = Query(False),
+    week_start: date | None = Query(None),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    return _build_weekly_report(db, user, only_pending=only_pending)
+    return _build_weekly_report(db, user, only_pending=only_pending, selected_week_start=week_start)
